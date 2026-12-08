@@ -52,7 +52,6 @@ flowchart LR
 
     WebUI <-->|SSE Stream & REST API| Server
     Server <--> Planner
-    Planner <--> RAG
     Planner <--> Memory
     Planner <-->|HTTP Tools| Firefly
     Planner <-->|API Calls| Gemini
