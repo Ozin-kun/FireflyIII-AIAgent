@@ -77,6 +77,7 @@ class FireflyClient:
         t = splits[0]
         return {
             "id": raw.get("id"),
+            "transaction_journal_id": t.get("transaction_journal_id"),
             "type": t.get("type", "withdrawal"),
             "description": t.get("description", ""),
             "amount": t.get("amount", "0"),
@@ -223,6 +224,62 @@ class FireflyClient:
             "currency_code": attrs.get("currency_code", currency_code),
         }
 
+    def update_account(
+        self,
+        account_id: int,
+        name: Optional[str] = None,
+        active: Optional[bool] = None,
+        notes: Optional[str] = None,
+        currency_code: Optional[str] = None,
+    ) -> dict:
+        """Update an existing account. Fetches current name if omitted since Firefly PUT requires it."""
+        resolved_name = name if name is not None else self.get_account(account_id)["name"]
+        payload: dict[str, Any] = {"name": resolved_name}
+        if active is not None:
+            payload["active"] = active
+        if notes is not None:
+            payload["notes"] = notes
+        if currency_code is not None:
+            payload["currency_code"] = currency_code
+
+        res = self._request("PUT", f"accounts/{account_id}", json_data=payload)
+        data = res.get("data", {})
+        attrs = data.get("attributes", {})
+        return {
+            "id": data.get("id"),
+            "name": attrs.get("name", resolved_name),
+            "type": attrs.get("type", ""),
+            "current_balance": attrs.get("current_balance", "0"),
+            "currency_code": attrs.get("currency_code", ""),
+            "active": attrs.get("active", True),
+            "notes": attrs.get("notes", ""),
+        }
+
+    def delete_account(self, account_id: int) -> bool:
+        """Delete an account by ID."""
+        self._request("DELETE", f"accounts/{account_id}")
+        return True
+
+    def get_account_transactions(
+        self,
+        account_id: int,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
+        type: Optional[str] = None,
+        limit: int = 25,
+    ) -> list[dict]:
+        """Fetch transactions linked to a specific account."""
+        params: dict[str, Any] = {"limit": limit}
+        if start:
+            params["start"] = start
+        if end:
+            params["end"] = end
+        if type:
+            params["type"] = type
+
+        res = self._request("GET", f"accounts/{account_id}/transactions", params=params)
+        return [self._flatten_transaction(t) for t in res.get("data", [])]
+
     # ── Transactions Management ──────────────────────────────────
     def get_transactions(
         self,
@@ -311,6 +368,43 @@ class FireflyClient:
         self._request("DELETE", f"transactions/{transaction_id}")
         return True
 
+    def get_transaction(self, transaction_id: int) -> dict:
+        """Fetch a single transaction by ID."""
+        res = self._request("GET", f"transactions/{transaction_id}")
+        return self._flatten_transaction(res.get("data", {}))
+
+    def update_transaction(
+        self,
+        transaction_id: int,
+        description: Optional[str] = None,
+        amount: Optional[float] = None,
+        date: Optional[str] = None,
+        category_name: Optional[str] = None,
+        budget_name: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> dict:
+        """Update an existing transaction's first split."""
+        # shortcut: updates first split only; multi-split transactions need split-level indexing later
+        current = self.get_transaction(transaction_id)
+        split: dict[str, Any] = {}
+        if current.get("transaction_journal_id"):
+            split["transaction_journal_id"] = current["transaction_journal_id"]
+        if description is not None:
+            split["description"] = description
+        if amount is not None:
+            split["amount"] = str(amount)
+        if date is not None:
+            split["date"] = date
+        if category_name is not None:
+            split["category_name"] = category_name
+        if budget_name is not None:
+            split["budget_name"] = budget_name
+        if notes is not None:
+            split["notes"] = notes
+
+        res = self._request("PUT", f"transactions/{transaction_id}", json_data={"transactions": [split]})
+        return self._flatten_transaction(res.get("data", {}))
+
     # ── Categories Management ────────────────────────────────────
     def get_categories(self) -> list[dict]:
         """Fetch all categories."""
@@ -335,6 +429,48 @@ class FireflyClient:
             "name": attrs.get("name", name),
             "notes": attrs.get("notes", notes),
         }
+
+    def update_category(
+        self,
+        category_id: int,
+        name: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> dict:
+        """Update a category's name or notes."""
+        if name is None:
+            cur = self._request("GET", f"categories/{category_id}").get("data", {}).get("attributes", {})
+            name = cur.get("name", "")
+        payload: dict[str, Any] = {"name": name}
+        if notes is not None:
+            payload["notes"] = notes
+        res = self._request("PUT", f"categories/{category_id}", json_data=payload)
+        data = res.get("data", {})
+        attrs = data.get("attributes", {})
+        return {"id": data.get("id"), "name": attrs.get("name", name), "notes": attrs.get("notes", "")}
+
+    def delete_category(self, category_id: int) -> bool:
+        """Delete a category by ID."""
+        self._request("DELETE", f"categories/{category_id}")
+        return True
+
+    def get_category_transactions(
+        self,
+        category_id: int,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
+        type: Optional[str] = None,
+        limit: int = 25,
+    ) -> list[dict]:
+        """Fetch transactions belonging to a category."""
+        params: dict[str, Any] = {"limit": limit}
+        if start:
+            params["start"] = start
+        if end:
+            params["end"] = end
+        if type:
+            params["type"] = type
+        res = self._request("GET", f"categories/{category_id}/transactions", params=params)
+        return [self._flatten_transaction(t) for t in res.get("data", [])]
 
     # ── Budgets & Spending Limits ────────────────────────────────
     def get_budgets(self) -> list[dict]:
@@ -407,6 +543,69 @@ class FireflyClient:
             "name": attrs.get("name", name),
             "auto_budget_amount": attrs.get("auto_budget_amount", "0"),
             "auto_budget_period": attrs.get("auto_budget_period", auto_budget_period),
+        }
+
+    def update_budget(
+        self,
+        budget_id: int,
+        name: Optional[str] = None,
+        active: Optional[bool] = None,
+        auto_budget_amount: Optional[float] = None,
+        auto_budget_period: Optional[str] = None,
+    ) -> dict:
+        """Update a budget's name, active status, or auto-budget settings."""
+        if name is None:
+            cur = self._request("GET", f"budgets/{budget_id}").get("data", {}).get("attributes", {})
+            name = cur.get("name", "")
+        payload: dict[str, Any] = {"name": name}
+        if active is not None:
+            payload["active"] = active
+        if auto_budget_period is not None:
+            payload["auto_budget_period"] = auto_budget_period
+        if auto_budget_amount is not None:
+            payload["auto_budget_amount"] = str(auto_budget_amount)
+            payload["auto_budget_type"] = "reset"
+            payload["auto_budget_currency_code"] = "IDR"
+        res = self._request("PUT", f"budgets/{budget_id}", json_data=payload)
+        data = res.get("data", {})
+        attrs = data.get("attributes", {})
+        return {
+            "id": data.get("id"),
+            "name": attrs.get("name", name),
+            "active": attrs.get("active", True),
+            "auto_budget_amount": attrs.get("auto_budget_amount", "0"),
+            "auto_budget_period": attrs.get("auto_budget_period", "monthly"),
+        }
+
+    def delete_budget(self, budget_id: int) -> bool:
+        """Delete a budget by ID."""
+        self._request("DELETE", f"budgets/{budget_id}")
+        return True
+
+    def set_budget_limit(
+        self,
+        budget_id: int,
+        start: str,
+        end: str,
+        amount: float,
+        currency_code: str = "IDR",
+    ) -> dict:
+        """Create a spending limit for a budget within a date range."""
+        payload = {
+            "start": start,
+            "end": end,
+            "amount": str(amount),
+            "currency_code": currency_code,
+        }
+        res = self._request("POST", f"budgets/{budget_id}/limits", json_data=payload)
+        data = res.get("data", {})
+        attrs = data.get("attributes", {})
+        return {
+            "id": data.get("id"),
+            "start": attrs.get("start", start),
+            "end": attrs.get("end", end),
+            "amount": attrs.get("amount", str(amount)),
+            "currency_code": attrs.get("currency_code", currency_code),
         }
 
     # ── Piggy Banks (Savings Goals / Celengan) ────────────────────
@@ -542,6 +741,36 @@ class FireflyClient:
             "percentage": attrs.get("percentage", 0),
         }
 
+    def update_piggy_bank(
+        self,
+        piggy_bank_id: int,
+        name: Optional[str] = None,
+        target_amount: Optional[float] = None,
+        target_date: Optional[str] = None,
+    ) -> dict:
+        """Update a piggy bank's name, target amount, or target date."""
+        pb = self.get_piggy_bank(piggy_bank_id)
+        payload: dict[str, Any] = {"name": name if name is not None else pb.get("name", "")}
+        if target_amount is not None:
+            payload["target_amount"] = str(target_amount)
+        if target_date is not None:
+            payload["target_date"] = target_date
+        res = self._request("PUT", f"piggy-banks/{piggy_bank_id}", json_data=payload)
+        data = res.get("data", {})
+        attrs = data.get("attributes", {})
+        return {
+            "id": data.get("id"),
+            "name": attrs.get("name", payload["name"]),
+            "target_amount": attrs.get("target_amount", "0"),
+            "current_amount": attrs.get("current_amount", "0"),
+            "target_date": attrs.get("target_date", ""),
+        }
+
+    def delete_piggy_bank(self, piggy_bank_id: int) -> bool:
+        """Delete a piggy bank by ID."""
+        self._request("DELETE", f"piggy-banks/{piggy_bank_id}")
+        return True
+
     # ── Bills / Subscriptions (Tagihan Rutin) ─────────────────────
     def get_bills(self) -> list[dict]:
         """Fetch all recurring bills and subscription obligations."""
@@ -590,6 +819,60 @@ class FireflyClient:
             "repeat_freq": attrs.get("repeat_freq", repeat_freq),
         }
 
+    def update_bill(
+        self,
+        bill_id: int,
+        name: Optional[str] = None,
+        amount_min: Optional[float] = None,
+        amount_max: Optional[float] = None,
+        date: Optional[str] = None,
+        repeat_freq: Optional[str] = None,
+        active: Optional[bool] = None,
+    ) -> dict:
+        """Update an existing recurring bill. Fetches current values for required Firefly PUT fields."""
+        cur = self._request("GET", f"bills/{bill_id}").get("data", {}).get("attributes", {})
+        payload: dict[str, Any] = {
+            "name": name if name is not None else cur.get("name", ""),
+            "amount_min": str(amount_min) if amount_min is not None else str(cur.get("amount_min", "0")),
+            "amount_max": str(amount_max) if amount_max is not None else str(cur.get("amount_max", "0")),
+            "date": date if date is not None else cur.get("date", datetime.now().strftime("%Y-%m-%d")),
+            "repeat_freq": repeat_freq if repeat_freq is not None else cur.get("repeat_freq", "monthly"),
+        }
+        if active is not None:
+            payload["active"] = active
+        res = self._request("PUT", f"bills/{bill_id}", json_data=payload)
+        data = res.get("data", {})
+        attrs = data.get("attributes", {})
+        return {
+            "id": data.get("id"),
+            "name": attrs.get("name", payload["name"]),
+            "amount_min": attrs.get("amount_min", payload["amount_min"]),
+            "amount_max": attrs.get("amount_max", payload["amount_max"]),
+            "repeat_freq": attrs.get("repeat_freq", payload["repeat_freq"]),
+            "active": attrs.get("active", True),
+        }
+
+    def delete_bill(self, bill_id: int) -> bool:
+        """Delete a bill by ID."""
+        self._request("DELETE", f"bills/{bill_id}")
+        return True
+
+    def get_bill_transactions(
+        self,
+        bill_id: int,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
+        limit: int = 25,
+    ) -> list[dict]:
+        """Fetch transactions matched to a specific bill."""
+        params: dict[str, Any] = {"limit": limit}
+        if start:
+            params["start"] = start
+        if end:
+            params["end"] = end
+        res = self._request("GET", f"bills/{bill_id}/transactions", params=params)
+        return [self._flatten_transaction(t) for t in res.get("data", [])]
+
     # ── Summary & Insights ───────────────────────────────────────
     def get_summary(self, start: str, end: str) -> dict:
         """Get aggregate spending and income summary for a date range."""
@@ -620,6 +903,49 @@ class FireflyClient:
             "tag": attrs.get("tag", tag),
             "description": attrs.get("description", description),
         }
+
+    def update_tag(
+        self,
+        tag: str,
+        new_tag: Optional[str] = None,
+        description: Optional[str] = None,
+    ) -> dict:
+        """Update an existing tag's name or description."""
+        payload: dict[str, Any] = {"tag": new_tag or tag}
+        if description is not None:
+            payload["description"] = description
+        res = self._request("PUT", f"tags/{tag}", json_data=payload)
+        data = res.get("data", {})
+        attrs = data.get("attributes", {})
+        return {
+            "id": data.get("id"),
+            "tag": attrs.get("tag", payload["tag"]),
+            "description": attrs.get("description", ""),
+        }
+
+    def delete_tag(self, tag: str) -> bool:
+        """Delete a tag by name or ID."""
+        self._request("DELETE", f"tags/{tag}")
+        return True
+
+    def get_tag_transactions(
+        self,
+        tag: str,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
+        type: Optional[str] = None,
+        limit: int = 25,
+    ) -> list[dict]:
+        """Fetch transactions linked to a tag."""
+        params: dict[str, Any] = {"limit": limit}
+        if start:
+            params["start"] = start
+        if end:
+            params["end"] = end
+        if type:
+            params["type"] = type
+        res = self._request("GET", f"tags/{tag}/transactions", params=params)
+        return [self._flatten_transaction(t) for t in res.get("data", [])]
 
     # ── Recurring Transactions (Recurrences) ────────────────────
     def get_recurrences(self) -> list[dict]:

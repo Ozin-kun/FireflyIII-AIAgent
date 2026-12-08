@@ -23,6 +23,16 @@ logger = logging.getLogger(__name__)
 def create_finance_tools(client: FireflyClient) -> list[BaseTool]:
     """Create and return all LangChain finance tools bound to a FireflyClient."""
 
+    def _format_tx_list(txs: list[dict], header: str) -> str:
+        lines = [header]
+        for tx in txs:
+            cat = f" [{tx['category_name']}]" if tx.get("category_name") else ""
+            lines.append(
+                f"- [{tx['id']}] {tx['date']} | {tx['description']} | "
+                f"{tx.get('currency_symbol', '')}{tx['amount']} {tx['currency_code']} ({tx['type']}){cat}"
+            )
+        return "\n".join(lines)
+
     # ── 1. Accounts Tools ─────────────────────────────────────────
 
     @tool
@@ -93,6 +103,86 @@ def create_finance_tools(client: FireflyClient) -> list[BaseTool]:
             return f"✓ Account '{acc.get('name')}' (ID: {acc.get('id')}) created with balance {acc.get('current_balance')} {currency_code}."
         except Exception as e:
             return f"Error creating account: {e}"
+
+    @tool
+    def update_account(
+        account_id: int,
+        name: Optional[str] = None,
+        active: Optional[bool] = None,
+        notes: Optional[str] = None,
+        currency_code: Optional[str] = None,
+    ) -> str:
+        """Update an existing financial account's name, active status, notes, or currency.
+
+        Args:
+            account_id: Numeric ID of the account to update.
+            name: New account name (optional; keeps current name if omitted).
+            active: Set True to activate or False to deactivate the account.
+            notes: Updated notes for the account.
+            currency_code: Updated currency code (e.g. 'IDR', 'USD').
+        """
+        try:
+            acc = client.update_account(
+                account_id=account_id,
+                name=name,
+                active=active,
+                notes=notes,
+                currency_code=currency_code,
+            )
+            return f"✓ Account [{acc.get('id')}] '{acc.get('name')}' updated (Active: {'Yes' if acc.get('active') else 'No'})."
+        except Exception as e:
+            return f"Error updating account {account_id}: {e}"
+
+    @tool
+    def delete_account(account_id: int) -> str:
+        """Delete a financial account by its numeric ID.
+
+        Args:
+            account_id: Numeric ID of the account to delete.
+        """
+        try:
+            client.delete_account(account_id)
+            return f"✓ Account {account_id} deleted."
+        except Exception as e:
+            return f"Error deleting account {account_id}: {e}"
+
+    @tool
+    def list_account_transactions(
+        account_id: int,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        type: Optional[str] = None,
+        limit: int = 25,
+    ) -> str:
+        """List transactions for a specific account ID.
+
+        Args:
+            account_id: Numeric ID of the account.
+            start_date: Start date in YYYY-MM-DD format.
+            end_date: End date in YYYY-MM-DD format.
+            type: Filter by type ('withdrawal', 'deposit', 'transfer', or 'all').
+            limit: Maximum number of transactions to return (default: 25).
+        """
+        try:
+            txs = client.get_account_transactions(
+                account_id=account_id,
+                start=start_date,
+                end=end_date,
+                type=type,
+                limit=limit,
+            )
+            if not txs:
+                return f"No transactions found for account {account_id}."
+            lines = [f"Found {len(txs)} transaction(s) for account {account_id}:"]
+            for tx in txs:
+                cat = f" [{tx['category_name']}]" if tx.get("category_name") else ""
+                lines.append(
+                    f"- [{tx['id']}] {tx['date']} | {tx['description']} | "
+                    f"{tx.get('currency_symbol', '')}{tx['amount']} {tx['currency_code']} ({tx['type']}){cat}"
+                )
+            return "\n".join(lines)
+        except Exception as e:
+            return f"Error listing transactions for account {account_id}: {e}"
 
     # ── 2. Transactions Tools ─────────────────────────────────────
 
@@ -209,6 +299,69 @@ def create_finance_tools(client: FireflyClient) -> list[BaseTool]:
         except Exception as e:
             return f"Error deleting transaction {transaction_id}: {e}"
 
+    @tool
+    def get_transaction_details(transaction_id: int) -> str:
+        """Get full details of a specific transaction by its numeric ID.
+
+        Args:
+            transaction_id: Numeric ID of the transaction.
+        """
+        try:
+            tx = client.get_transaction(transaction_id)
+            return (
+                f"Transaction Details:\n"
+                f"  ID: {tx.get('id')}\n"
+                f"  Type: {tx.get('type')}\n"
+                f"  Description: {tx.get('description')}\n"
+                f"  Amount: {tx.get('currency_symbol', '')}{tx.get('amount')} {tx.get('currency_code', '')}\n"
+                f"  Date: {tx.get('date')}\n"
+                f"  From: {tx.get('source_name', 'N/A')} -> To: {tx.get('destination_name', 'N/A')}\n"
+                f"  Category: {tx.get('category_name') or 'N/A'}\n"
+                f"  Budget: {tx.get('budget_name') or 'N/A'}\n"
+                f"  Notes: {tx.get('notes') or 'N/A'}"
+            )
+        except Exception as e:
+            return f"Error retrieving transaction {transaction_id}: {e}"
+
+    @tool
+    def update_transaction(
+        transaction_id: int,
+        description: Optional[str] = None,
+        amount: Optional[float] = None,
+        date: Optional[str] = None,
+        category_name: Optional[str] = None,
+        budget_name: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> str:
+        """Update an existing transaction's description, amount, date, category, budget, or notes.
+
+        Args:
+            transaction_id: Numeric ID of the transaction to update.
+            description: New description.
+            amount: New amount.
+            date: New date in YYYY-MM-DD format.
+            category_name: New category name.
+            budget_name: New budget name.
+            notes: Updated notes.
+        """
+        try:
+            tx = client.update_transaction(
+                transaction_id=transaction_id,
+                description=description,
+                amount=amount,
+                date=date,
+                category_name=category_name,
+                budget_name=budget_name,
+                notes=notes,
+            )
+            return (
+                f"✓ Transaction [{tx.get('id')}] updated: {tx.get('description')} | "
+                f"{tx.get('currency_symbol', '')}{tx.get('amount')} {tx.get('currency_code', '')} "
+                f"[{tx.get('category_name') or 'No Category'}]"
+            )
+        except Exception as e:
+            return f"Error updating transaction {transaction_id}: {e}"
+
     # ── 3. Categories Tools ───────────────────────────────────────
 
     @tool
@@ -239,6 +392,61 @@ def create_finance_tools(client: FireflyClient) -> list[BaseTool]:
             return f"✓ Category '{cat.get('name')}' (ID: {cat.get('id')}) created."
         except Exception as e:
             return f"Error creating category: {e}"
+
+    @tool
+    def update_category(category_id: int, name: Optional[str] = None, notes: Optional[str] = None) -> str:
+        """Update an existing category's name or notes.
+
+        Args:
+            category_id: Numeric ID of the category.
+            name: New category name (keeps current name if omitted).
+            notes: Updated notes.
+        """
+        try:
+            cat = client.update_category(category_id=category_id, name=name, notes=notes)
+            return f"✓ Category [{cat.get('id')}] updated to '{cat.get('name')}'."
+        except Exception as e:
+            return f"Error updating category {category_id}: {e}"
+
+    @tool
+    def delete_category(category_id: int) -> str:
+        """Delete a category by its numeric ID.
+
+        Args:
+            category_id: Numeric ID of the category to delete.
+        """
+        try:
+            client.delete_category(category_id)
+            return f"✓ Category [{category_id}] deleted."
+        except Exception as e:
+            return f"Error deleting category {category_id}: {e}"
+
+    @tool
+    def list_category_transactions(
+        category_id: int,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        type: Optional[str] = None,
+        limit: int = 25,
+    ) -> str:
+        """List transactions for a specific category ID.
+
+        Args:
+            category_id: Numeric ID of the category.
+            start_date: Start date in YYYY-MM-DD format.
+            end_date: End date in YYYY-MM-DD format.
+            type: Filter by type ('withdrawal', 'deposit', 'transfer', or 'all').
+            limit: Maximum number of transactions to return (default: 25).
+        """
+        try:
+            txs = client.get_category_transactions(
+                category_id=category_id, start=start_date, end=end_date, type=type, limit=limit
+            )
+            if not txs:
+                return f"No transactions found for category {category_id}."
+            return _format_tx_list(txs, f"Found {len(txs)} transaction(s) for category {category_id}:")
+        except Exception as e:
+            return f"Error listing transactions for category {category_id}: {e}"
 
     # ── 4. Budgets & Limits Tools ─────────────────────────────────
 
@@ -329,6 +537,80 @@ def create_finance_tools(client: FireflyClient) -> list[BaseTool]:
         except Exception as e:
             return f"Error creating budget: {e}"
 
+    @tool
+    def update_budget(
+        budget_id: int,
+        name: Optional[str] = None,
+        active: Optional[bool] = None,
+        limit_amount: Optional[float] = None,
+        period: Optional[str] = None,
+    ) -> str:
+        """Update an existing budget's name, active status, or auto-budget limit.
+
+        Args:
+            budget_id: Numeric ID of the budget.
+            name: New budget name (keeps current name if omitted).
+            active: Set True to activate or False to deactivate.
+            limit_amount: New auto-budget limit amount.
+            period: New period ('daily', 'weekly', 'monthly', 'yearly').
+        """
+        try:
+            b = client.update_budget(
+                budget_id=budget_id,
+                name=name,
+                active=active,
+                auto_budget_amount=limit_amount,
+                auto_budget_period=period,
+            )
+            return f"✓ Budget [{b.get('id')}] '{b.get('name')}' updated."
+        except Exception as e:
+            return f"Error updating budget {budget_id}: {e}"
+
+    @tool
+    def delete_budget(budget_id: int) -> str:
+        """Delete a budget by its numeric ID.
+
+        Args:
+            budget_id: Numeric ID of the budget to delete.
+        """
+        try:
+            client.delete_budget(budget_id)
+            return f"✓ Budget [{budget_id}] deleted."
+        except Exception as e:
+            return f"Error deleting budget {budget_id}: {e}"
+
+    @tool
+    def set_budget_limit(
+        budget_id: int,
+        start_date: str,
+        end_date: str,
+        amount: float,
+        currency_code: str = "IDR",
+    ) -> str:
+        """Set a spending limit for a budget within a specific date range.
+
+        Args:
+            budget_id: Numeric ID of the budget.
+            start_date: Period start date in YYYY-MM-DD format.
+            end_date: Period end date in YYYY-MM-DD format.
+            amount: Allocated spending limit amount.
+            currency_code: Currency code, default 'IDR'.
+        """
+        try:
+            lim = client.set_budget_limit(
+                budget_id=budget_id,
+                start=start_date,
+                end=end_date,
+                amount=amount,
+                currency_code=currency_code,
+            )
+            return (
+                f"✓ Limit set for budget {budget_id}: {lim.get('amount')} {lim.get('currency_code')} "
+                f"({lim.get('start')} to {lim.get('end')})."
+            )
+        except Exception as e:
+            return f"Error setting budget limit: {e}"
+
     # ── 5. Piggy Banks (Savings Goals / Celengan) Tools ───────────
 
     @tool
@@ -418,6 +700,68 @@ def create_finance_tools(client: FireflyClient) -> list[BaseTool]:
         except Exception as e:
             return f"Error adding to piggy bank: {e}"
 
+    @tool
+    def withdraw_from_piggy_bank(piggy_bank_id: int, amount: float) -> str:
+        """Withdraw/reduce saved money from a piggy bank (savings goal).
+
+        Args:
+            piggy_bank_id: Numeric ID of the piggy bank.
+            amount: Amount to withdraw (must be > 0).
+        """
+        try:
+            if amount <= 0:
+                return "Withdrawal amount must be greater than 0."
+            pb = client.get_piggy_bank(piggy_bank_id)
+            current = float(pb.get("current_amount", 0))
+            if amount > current:
+                return f"Insufficient balance in '{pb.get('name')}': saved Rp{current:,.2f}, requested Rp{amount:,.2f}."
+            res = client.update_piggy_bank_amount(piggy_bank_id, current - amount)
+            return (
+                f"✓ Withdrew Rp{amount:,.2f} from '{res.get('name')}'. "
+                f"New saved amount: Rp{res.get('current_amount')} ({res.get('percentage')}%)."
+            )
+        except Exception as e:
+            return f"Error withdrawing from piggy bank {piggy_bank_id}: {e}"
+
+    @tool
+    def update_piggy_bank(
+        piggy_bank_id: int,
+        name: Optional[str] = None,
+        target_amount: Optional[float] = None,
+        target_date: Optional[str] = None,
+    ) -> str:
+        """Update a piggy bank's name, target amount, or target date.
+
+        Args:
+            piggy_bank_id: Numeric ID of the piggy bank.
+            name: New goal name (keeps current name if omitted).
+            target_amount: New target amount.
+            target_date: New target date in YYYY-MM-DD format.
+        """
+        try:
+            pb = client.update_piggy_bank(
+                piggy_bank_id=piggy_bank_id,
+                name=name,
+                target_amount=target_amount,
+                target_date=target_date,
+            )
+            return f"✓ Piggy bank [{pb.get('id')}] '{pb.get('name')}' updated (Target: Rp{pb.get('target_amount')})."
+        except Exception as e:
+            return f"Error updating piggy bank {piggy_bank_id}: {e}"
+
+    @tool
+    def delete_piggy_bank(piggy_bank_id: int) -> str:
+        """Delete a piggy bank by its numeric ID.
+
+        Args:
+            piggy_bank_id: Numeric ID of the piggy bank to delete.
+        """
+        try:
+            client.delete_piggy_bank(piggy_bank_id)
+            return f"✓ Piggy bank [{piggy_bank_id}] deleted."
+        except Exception as e:
+            return f"Error deleting piggy bank {piggy_bank_id}: {e}"
+
     # ── 6. Bills Tools ────────────────────────────────────────────
 
     @tool
@@ -467,6 +811,80 @@ def create_finance_tools(client: FireflyClient) -> list[BaseTool]:
             return f"✓ Bill '{b.get('name')}' created (Rp{amount_min:,.2f} - Rp{actual_max:,.2f}, {repeat_frequency})."
         except Exception as e:
             return f"Error creating bill: {e}"
+
+    @tool
+    def update_bill(
+        bill_id: int,
+        name: Optional[str] = None,
+        amount_min: Optional[float] = None,
+        amount_max: Optional[float] = None,
+        due_date: Optional[str] = None,
+        repeat_frequency: Optional[str] = None,
+        active: Optional[bool] = None,
+    ) -> str:
+        """Update an existing recurring bill's name, amount range, due date, frequency, or active status.
+
+        Args:
+            bill_id: Numeric ID of the bill.
+            name: New bill name.
+            amount_min: New minimum amount.
+            amount_max: New maximum amount.
+            due_date: New due date in YYYY-MM-DD format.
+            repeat_frequency: New frequency ('weekly', 'monthly', 'quarterly', 'yearly').
+            active: Set True to activate or False to deactivate.
+        """
+        try:
+            b = client.update_bill(
+                bill_id=bill_id,
+                name=name,
+                amount_min=amount_min,
+                amount_max=amount_max,
+                date=due_date,
+                repeat_freq=repeat_frequency,
+                active=active,
+            )
+            return (
+                f"✓ Bill [{b.get('id')}] '{b.get('name')}' updated: "
+                f"Rp{b.get('amount_min')} - Rp{b.get('amount_max')} ({b.get('repeat_freq')})."
+            )
+        except Exception as e:
+            return f"Error updating bill {bill_id}: {e}"
+
+    @tool
+    def delete_bill(bill_id: int) -> str:
+        """Delete a recurring bill by its numeric ID.
+
+        Args:
+            bill_id: Numeric ID of the bill to delete.
+        """
+        try:
+            client.delete_bill(bill_id)
+            return f"✓ Bill [{bill_id}] deleted."
+        except Exception as e:
+            return f"Error deleting bill {bill_id}: {e}"
+
+    @tool
+    def list_bill_transactions(
+        bill_id: int,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        limit: int = 25,
+    ) -> str:
+        """List transactions matched to a specific recurring bill ID.
+
+        Args:
+            bill_id: Numeric ID of the bill.
+            start_date: Start date in YYYY-MM-DD format.
+            end_date: End date in YYYY-MM-DD format.
+            limit: Maximum number of transactions to return (default: 25).
+        """
+        try:
+            txs = client.get_bill_transactions(bill_id=bill_id, start=start_date, end=end_date, limit=limit)
+            if not txs:
+                return f"No transactions found for bill {bill_id}."
+            return _format_tx_list(txs, f"Found {len(txs)} transaction(s) for bill {bill_id}:")
+        except Exception as e:
+            return f"Error listing transactions for bill {bill_id}: {e}"
 
     # ── 7. Spending Reports & Summary Tools ────────────────────────
 
@@ -619,6 +1037,61 @@ def create_finance_tools(client: FireflyClient) -> list[BaseTool]:
         except Exception as e:
             return f"Error creating tag: {e}"
 
+    @tool
+    def update_tag(tag: str, new_tag: Optional[str] = None, description: Optional[str] = None) -> str:
+        """Update an existing tag's name or description.
+
+        Args:
+            tag: Current tag name (without '#') or numeric ID.
+            new_tag: New tag name (optional).
+            description: Updated description (optional).
+        """
+        try:
+            t = client.update_tag(tag=tag, new_tag=new_tag, description=description)
+            return f"✓ Tag '#{t.get('tag')}' updated."
+        except Exception as e:
+            return f"Error updating tag '{tag}': {e}"
+
+    @tool
+    def delete_tag(tag: str) -> str:
+        """Delete a tag by name or numeric ID.
+
+        Args:
+            tag: Tag name (without '#') or numeric ID to delete.
+        """
+        try:
+            client.delete_tag(tag)
+            return f"✓ Tag '{tag}' deleted."
+        except Exception as e:
+            return f"Error deleting tag '{tag}': {e}"
+
+    @tool
+    def list_tag_transactions(
+        tag: str,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        type: Optional[str] = None,
+        limit: int = 25,
+    ) -> str:
+        """List transactions associated with a specific tag.
+
+        Args:
+            tag: Tag name (without '#') or numeric ID.
+            start_date: Start date in YYYY-MM-DD format.
+            end_date: End date in YYYY-MM-DD format.
+            type: Filter by type ('withdrawal', 'deposit', 'transfer', or 'all').
+            limit: Maximum number of transactions to return (default: 25).
+        """
+        try:
+            txs = client.get_tag_transactions(
+                tag=tag, start=start_date, end=end_date, type=type, limit=limit
+            )
+            if not txs:
+                return f"No transactions found for tag '{tag}'."
+            return _format_tx_list(txs, f"Found {len(txs)} transaction(s) for tag '#{tag}':")
+        except Exception as e:
+            return f"Error listing transactions for tag '{tag}': {e}"
+
     # ── 11. Recurrences & Rules Tools ────────────────────────────
     @tool
     def list_recurrences() -> str:
@@ -659,30 +1132,50 @@ def create_finance_tools(client: FireflyClient) -> list[BaseTool]:
         list_accounts,
         get_account_details,
         create_account,
+        update_account,
+        delete_account,
+        list_account_transactions,
         # Transactions & Transfers
         list_transactions,
+        get_transaction_details,
         search_transactions,
         create_transaction,
         create_transfer,
         create_deposit,
+        update_transaction,
         delete_transaction,
         # Categories
         list_categories,
         create_category,
+        update_category,
+        delete_category,
+        list_category_transactions,
         # Tags
         list_tags,
         create_tag,
+        update_tag,
+        delete_tag,
+        list_tag_transactions,
         # Budgets
         list_budgets,
         check_budget_spending_and_limit,
         create_budget,
+        update_budget,
+        delete_budget,
+        set_budget_limit,
         # Piggy Banks
         list_piggy_banks,
         create_piggy_bank,
         add_to_piggy_bank,
+        withdraw_from_piggy_bank,
+        update_piggy_bank,
+        delete_piggy_bank,
         # Bills & Recurrences
         list_bills,
         create_bill,
+        update_bill,
+        delete_bill,
+        list_bill_transactions,
         list_recurrences,
         # Rules & Automations
         list_rules,
