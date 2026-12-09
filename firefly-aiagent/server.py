@@ -11,12 +11,14 @@ Exposes REST APIs for the React Frontend:
 - GET /api/memory: Agentic Long-term facts & reflection episodes
 """
 
+from contextlib import asynccontextmanager
 import logging
 import warnings
 from pathlib import Path
 from typing import Any, Optional
 
 import json
+import re
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -33,6 +35,10 @@ from tools.finance_tools import create_finance_tools
 from memory.manager import MemoryManager
 from agent.harness import AgentHarnessCallback
 from agent.loops import create_agent_graph
+from eval_runner import append_eval_log
+from mcp_client import load_mcp_tools
+
+EVAL_LOG_PATH = str(Path(__file__).resolve().parent / "log_keuangan.json")
 
 # Setup logging
 logging.basicConfig(
@@ -42,7 +48,29 @@ logging.basicConfig(
 )
 logger = logging.getLogger("firefly_agent_api")
 
-app = FastAPI(title="Firefly III AI Agent API", version="2.0.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Load MCP tools (Excel) at startup and attach them to the LangGraph agent."""
+    global all_tools, agent_app
+    try:
+        mcp_tools = await load_mcp_tools()
+        if mcp_tools:
+            all_tools = finance_tools + mcp_tools
+            agent_app = create_agent_graph(
+                llm_model=config.LLM_MODEL,
+                gemini_api_key=config.GEMINI_API_KEY,
+                tools=all_tools,
+                memory_manager=memory_manager,
+                harness=harness,
+                user_info=cached_user,
+            )
+            logger.info("Loaded %d MCP tool(s): %s", len(mcp_tools), [t.name for t in mcp_tools])
+    except Exception as e:
+        logger.warning("Failed to load MCP tools; continuing with Firefly tools only: %s", e)
+    yield
+
+
+app = FastAPI(title="Firefly III AI Agent API", version="2.0.0", lifespan=lifespan)
 
 # Enable CORS for React dev server (port 5173 / any origin)
 app.add_middleware(
@@ -85,6 +113,50 @@ class ChatRequest(BaseModel):
     message: str
     thread_id: Optional[str] = "web_session_main"
     history: Optional[list[dict[str, Any]]] = None
+    scenario_id: Optional[str] = None
+    category: Optional[str] = None
+
+
+def _parse_eval_meta(raw_msg: str, scenario_id: Optional[str], category: Optional[str]) -> tuple[str, str, str]:
+    """Extract optional [STD-01] prefix from prompt and infer RAGAS category."""
+    clean_msg = raw_msg
+    sid = scenario_id
+    if not sid:
+        m = re.match(r"^\s*\[?((?:STD|FIL|FLT|ERR|EDG)-\d+)\]?[:\s-]+(.+)$", raw_msg, re.IGNORECASE | re.DOTALL)
+        if m:
+            sid = m.group(1).upper()
+            clean_msg = m.group(2).strip()
+    sid = sid or "MANUAL"
+    cat = category
+    if not cat:
+        prefix = sid.split("-")[0].upper()
+        cat = {"FIL": "Filter", "FLT": "Filter", "ERR": "EdgeCase", "EDG": "EdgeCase"}.get(prefix, "Standar")
+    return clean_msg, sid, cat
+
+
+def _log_turn_for_eval(
+    user_input: str,
+    messages: list[Any],
+    final_reply: str,
+    scenario_id: str,
+    category: str,
+) -> None:
+    """Slice current turn messages and append RAGAS log entry without breaking chat."""
+    try:
+        last_human = 0
+        for i, m in enumerate(messages):
+            if isinstance(m, HumanMessage):
+                last_human = i
+        append_eval_log(
+            file_path=EVAL_LOG_PATH,
+            scenario_id=scenario_id,
+            category=category,
+            user_input=user_input,
+            messages=messages[last_human:],
+            final_response=final_reply,
+        )
+    except Exception as log_err:
+        logger.warning("Failed to append RAGAS eval log: %s", log_err)
 
 
 class FactRequest(BaseModel):
@@ -251,11 +323,12 @@ def extract_clean_ai_reply(content: Any) -> str:
 
 
 @app.post("/api/chat/stream")
-def chat_stream(req: ChatRequest):
+async def chat_stream(req: ChatRequest):
     """Stream LangGraph agent execution tokens live via Server-Sent Events (SSE)."""
     user_msg = req.message.strip()
     if not user_msg:
         raise HTTPException(status_code=400, detail="Message cannot be empty")
+    user_msg, eval_sid, eval_cat = _parse_eval_meta(user_msg, req.scenario_id, req.category)
 
     harness.reset()
     target_thread_id = req.thread_id.strip() if req.thread_id and req.thread_id.strip() else "web_session_main"
@@ -264,7 +337,7 @@ def chat_stream(req: ChatRequest):
     # Check if thread already has checkpointed messages in LangGraph
     existing_state = None
     try:
-        existing_state = agent_app.get_state(thread_config)
+        existing_state = await agent_app.aget_state(thread_config)
     except Exception as state_err:
         logger.debug("Could not read thread state: %s", state_err)
 
@@ -290,7 +363,7 @@ def chat_stream(req: ChatRequest):
         "reflection": "",
     }
 
-    def sse_event_generator():
+    async def sse_event_generator():
         emitted_actions = 0
         final_plan = []
         final_is_complex = False
@@ -298,7 +371,7 @@ def chat_stream(req: ChatRequest):
         streamed_tokens = []
 
         try:
-            for mode, payload in agent_app.stream(
+            async for mode, payload in agent_app.astream(
                 initial_state,
                 config=thread_config,
                 stream_mode=["messages", "updates"],
@@ -364,9 +437,17 @@ def chat_stream(req: ChatRequest):
 
 
             # Send done event with complete summary and concatenated reply
+            final_reply_text = "".join(streamed_tokens)
+            try:
+                state_snap = await agent_app.aget_state(thread_config)
+                state_msgs = state_snap.values.get("messages", []) if state_snap and state_snap.values else []
+            except Exception:
+                state_msgs = []
+            _log_turn_for_eval(user_msg, state_msgs, final_reply_text, eval_sid, eval_cat)
+
             done_event = {
                 "type": "done",
-                "reply": "".join(streamed_tokens),
+                "reply": final_reply_text,
                 "reflection": final_reflection,
                 "actions": current_actions,
                 "plan": final_plan,
@@ -395,11 +476,12 @@ def chat_stream(req: ChatRequest):
 
 
 @app.post("/api/chat")
-def chat(req: ChatRequest) -> dict[str, Any]:
+async def chat(req: ChatRequest) -> dict[str, Any]:
     """Execute LangGraph cognitive loops for user request."""
     user_msg = req.message.strip()
     if not user_msg:
         raise HTTPException(status_code=400, detail="Message cannot be empty")
+    user_msg, eval_sid, eval_cat = _parse_eval_meta(user_msg, req.scenario_id, req.category)
 
     harness.reset()
     target_thread_id = req.thread_id.strip() if req.thread_id and req.thread_id.strip() else "web_session_main"
@@ -407,7 +489,7 @@ def chat(req: ChatRequest) -> dict[str, Any]:
 
     existing_state = None
     try:
-        existing_state = agent_app.get_state(thread_config)
+        existing_state = await agent_app.aget_state(thread_config)
     except Exception as state_err:
         logger.debug("Could not read thread state: %s", state_err)
 
@@ -433,7 +515,7 @@ def chat(req: ChatRequest) -> dict[str, Any]:
     }
 
     try:
-        result = agent_app.invoke(initial_state, config=thread_config)
+        result = await agent_app.ainvoke(initial_state, config=thread_config)
 
         # Extract final AI response
         messages = result.get("messages", [])
@@ -447,6 +529,7 @@ def chat(req: ChatRequest) -> dict[str, Any]:
         is_complex = result.get("is_complex", False)
         reflection = result.get("reflection", "")
         actions = list(harness.action_history)
+        _log_turn_for_eval(user_msg, messages, reply_content or "Action completed.", eval_sid, eval_cat)
 
 
         return {
