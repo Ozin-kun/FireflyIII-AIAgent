@@ -21,7 +21,7 @@ import json
 import re
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from langchain_core.messages import HumanMessage, AIMessage
@@ -37,6 +37,7 @@ from agent.harness import AgentHarnessCallback
 from agent.loops import create_agent_graph
 from eval_runner import append_eval_log
 from mcp_client import load_mcp_tools
+from mcp_servers.excel_server import _safe_path as _safe_excel_path
 
 EVAL_LOG_PATH = str(Path(__file__).resolve().parent / "log_keuangan.json")
 
@@ -549,6 +550,22 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
             "reply": f"Maaf, terjadi kesalahan saat memproses permintaan: {e}",
             "actions": list(harness.action_history),
         }
+
+
+@app.get("/api/excel/download/{filename:path}")
+def download_excel_file(filename: str):
+    """Serve generated .xlsx files from the Excel MCP directory as binary download."""
+    try:
+        target = _safe_excel_path(filename)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail=f"Excel file '{filename}' not found.")
+    return FileResponse(
+        path=str(target),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename=target.name,
+    )
 
 
 # Mount built React static files if frontend/dist exists

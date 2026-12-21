@@ -192,27 +192,37 @@ def create_finance_tools(client: FireflyClient) -> list[BaseTool]:
         end_date: Optional[str] = None,
         type: Optional[str] = None,
         limit: int = 25,
+        account_id: Optional[int] = None,
+        category_id: Optional[int] = None,
+        tag: Optional[str] = None,
+        bill_id: Optional[int] = None,
     ) -> str:
-        """List recent financial transactions with optional date and type filters.
-        
+        """List financial transactions with optional date, type, account, category, tag, or bill filters.
+
         Args:
             start_date: Start date in YYYY-MM-DD format.
             end_date: End date in YYYY-MM-DD format.
             type: Filter by type ('withdrawal', 'deposit', or 'transfer').
             limit: Maximum number of transactions to return (default: 25).
+            account_id: Optional numeric account ID filter.
+            category_id: Optional numeric category ID filter.
+            tag: Optional tag name (without '#') filter.
+            bill_id: Optional numeric bill ID filter.
         """
         try:
-            txs = client.get_transactions(start=start_date, end=end_date, type=type, limit=limit)
+            if account_id is not None:
+                txs = client.get_account_transactions(account_id=account_id, start=start_date, end=end_date, type=type, limit=limit)
+            elif category_id is not None:
+                txs = client.get_category_transactions(category_id=category_id, start=start_date, end=end_date, type=type, limit=limit)
+            elif tag is not None:
+                txs = client.get_tag_transactions(tag=tag, start=start_date, end=end_date, type=type, limit=limit)
+            elif bill_id is not None:
+                txs = client.get_bill_transactions(bill_id=bill_id, start=start_date, end=end_date, limit=limit)
+            else:
+                txs = client.get_transactions(start=start_date, end=end_date, type=type, limit=limit)
             if not txs:
                 return "No transactions found matching criteria."
-            lines = [f"Found {len(txs)} transaction(s):"]
-            for tx in txs:
-                cat = f" [{tx['category_name']}]" if tx.get("category_name") else ""
-                lines.append(
-                    f"- [{tx['id']}] {tx['date']} | {tx['description']} | "
-                    f"{tx.get('currency_symbol', '')}{tx['amount']} {tx['currency_code']} ({tx['type']}){cat}"
-                )
-            return "\n".join(lines)
+            return _format_tx_list(txs, f"Found {len(txs)} transaction(s):")
         except Exception as e:
             return f"Error listing transactions: {e}"
 
@@ -1126,59 +1136,34 @@ def create_finance_tools(client: FireflyClient) -> list[BaseTool]:
             return f"Error retrieving rules: {e}"
 
     return [
-        # User Profile
-        get_user_profile,
         # Accounts
         list_accounts,
-        get_account_details,
         create_account,
-        update_account,
-        delete_account,
-        list_account_transactions,
         # Transactions & Transfers
         list_transactions,
         get_transaction_details,
         search_transactions,
         create_transaction,
-        create_transfer,
-        create_deposit,
         update_transaction,
         delete_transaction,
-        # Categories
+        # Categories & Tags
         list_categories,
         create_category,
-        update_category,
-        delete_category,
-        list_category_transactions,
-        # Tags
         list_tags,
         create_tag,
-        update_tag,
-        delete_tag,
-        list_tag_transactions,
         # Budgets
         list_budgets,
         check_budget_spending_and_limit,
         create_budget,
-        update_budget,
-        delete_budget,
         set_budget_limit,
         # Piggy Banks
         list_piggy_banks,
         create_piggy_bank,
         add_to_piggy_bank,
         withdraw_from_piggy_bank,
-        update_piggy_bank,
-        delete_piggy_bank,
-        # Bills & Recurrences
+        # Bills
         list_bills,
         create_bill,
-        update_bill,
-        delete_bill,
-        list_bill_transactions,
-        list_recurrences,
-        # Rules & Automations
-        list_rules,
         # Reports
         get_spending_report,
     ]

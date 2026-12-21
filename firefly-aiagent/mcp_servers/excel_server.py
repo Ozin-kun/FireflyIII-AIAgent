@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
+from zipfile import BadZipFile
 
 from mcp.server.fastmcp import FastMCP
 from openpyxl import Workbook, load_workbook
@@ -37,7 +39,11 @@ def _safe_path(filename: str) -> Path:
 @mcp.tool()
 def list_excel_files() -> str:
     """List all .xlsx files available in the Excel workspace folder."""
-    files = sorted(p.relative_to(EXCEL_DIR).as_posix() for p in EXCEL_DIR.rglob("*.xlsx"))
+    files = sorted(
+        p.relative_to(EXCEL_DIR).as_posix()
+        for p in EXCEL_DIR.rglob("*.xlsx")
+        if not p.name.startswith("~$")
+    )
     if not files:
         return f"No .xlsx files found in {EXCEL_DIR}."
     return f"Found {len(files)} file(s) in {EXCEL_DIR}:\n" + "\n".join(f"- {f}" for f in files)
@@ -56,6 +62,18 @@ def list_excel_sheets(filename: str) -> str:
         wb.close()
 
 
+def _save_atomic(wb: Workbook, path: Path) -> None:
+    """Write workbook to a temp file then replace target atomically to prevent Bad CRC-32 corruption."""
+    tmp_path = path.with_name(f".tmp_{path.name}")
+    try:
+        wb.save(tmp_path)
+        wb.close()
+        os.replace(tmp_path, path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+
 @mcp.tool()
 def create_excel_sheet(
     filename: str,
@@ -65,25 +83,30 @@ def create_excel_sheet(
 ) -> str:
     """Create or overwrite a sheet in an .xlsx file with headers and data rows."""
     path = _safe_path(filename)
-    if not path.exists():
-        wb = Workbook()
-        ws = wb.active
-        ws.title = sheet_name
-    else:
-        wb = load_workbook(path)
-        if sheet_name in wb.sheetnames:
-            wb.remove(wb[sheet_name])
-        ws = wb.create_sheet(title=sheet_name)
+    try:
+        if not path.exists():
+            wb = Workbook()
+            ws = wb.active
+            ws.title = sheet_name
+        else:
+            wb = load_workbook(path)
+            if sheet_name in wb.sheetnames:
+                wb.remove(wb[sheet_name])
+            ws = wb.create_sheet(title=sheet_name)
 
-    ws.append(headers)
-    for cell in ws[1]:
-        cell.font = Font(bold=True)
-    for row in rows:
-        ws.append(list(row))
+        ws.append(headers)
+        for cell in ws[1]:
+            cell.font = Font(bold=True)
+        for row in rows:
+            ws.append(list(row))
 
-    wb.save(path)
-    wb.close()
-    return f"Saved {len(rows)} row(s) to '{path}' (sheet: '{sheet_name}')."
+        _save_atomic(wb, path)
+        dl_url = f"/api/excel/download/{quote(path.name)}"
+        return f"Saved {len(rows)} row(s) to '{path}' (sheet: '{sheet_name}'). Download URL: {dl_url}"
+    except PermissionError:
+        return f"File '{path.name}' sedang dibuka di Excel/aplikasi lain. Tutup file tersebut atau gunakan nama file baru."
+    except BadZipFile:
+        return f"File '{path.name}' rusak (Bad CRC-32). Hapus file lama atau gunakan nama file baru."
 
 
 @mcp.tool()
@@ -94,20 +117,25 @@ def append_excel_rows(
 ) -> str:
     """Append data rows to an existing sheet (or create workbook if missing)."""
     path = _safe_path(filename)
-    if not path.exists():
-        wb = Workbook()
-        ws = wb.active
-        ws.title = sheet_name
-    else:
-        wb = load_workbook(path)
-        ws = wb[sheet_name] if sheet_name in wb.sheetnames else wb.create_sheet(title=sheet_name)
+    try:
+        if not path.exists():
+            wb = Workbook()
+            ws = wb.active
+            ws.title = sheet_name
+        else:
+            wb = load_workbook(path)
+            ws = wb[sheet_name] if sheet_name in wb.sheetnames else wb.create_sheet(title=sheet_name)
 
-    for row in rows:
-        ws.append(list(row))
+        for row in rows:
+            ws.append(list(row))
 
-    wb.save(path)
-    wb.close()
-    return f"Appended {len(rows)} row(s) to '{path}' (sheet: '{sheet_name}')."
+        _save_atomic(wb, path)
+        dl_url = f"/api/excel/download/{quote(path.name)}"
+        return f"Appended {len(rows)} row(s) to '{path}' (sheet: '{sheet_name}'). Download URL: {dl_url}"
+    except PermissionError:
+        return f"File '{path.name}' sedang dibuka di Excel/aplikasi lain. Tutup file tersebut atau gunakan nama file baru."
+    except BadZipFile:
+        return f"File '{path.name}' rusak (Bad CRC-32). Hapus file lama atau gunakan nama file baru."
 
 
 @mcp.tool()
