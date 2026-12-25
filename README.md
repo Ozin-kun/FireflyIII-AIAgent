@@ -1,14 +1,15 @@
 # 🌟 Firefly III AI Financial Agent
 
 [![Docker](https://img.shields.io/badge/Docker-24.0+-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
-[![Firefly III](https://img.shields.io/badge/Firefly_III-v6.2+-00B4D8?logo=fireflyiii&logoColor=white)](https://www.firefly-iii.org/)
-[![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![LangGraph](https://img.shields.io/badge/LangGraph-Agentic_AI-FF6F00?logo=langchain&logoColor=white)](https://langchain-ai.github.io/langgraph/)
-[![Google Gemini](https://img.shields.io/badge/Google_Gemini-3.5_Flash-8E75B2?logo=googlegemini&logoColor=white)](https://ai.google.dev/)
-[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![Vite](https://img.shields.io/badge/Vite-8.3-646CFF?logo=vite&logoColor=white)](https://vitejs.dev/)
+[![Firefly III](https://img.shields.io/badge/Firefly_III-v6.7.9-00B4D8?logo=fireflyiii&logoColor=white)](https://www.firefly-iii.org/)
+[![Python](https://img.shields.io/badge/Python-3.12.1-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![LangGraph](https://img.shields.io/badge/LangGraph-1.2.25-FF6F00?logo=langchain&logoColor=white)](https://langchain-ai.github.io/langgraph/)
+[![MCP](https://img.shields.io/badge/MCP-1.30.0-10B981)](https://modelcontextprotocol.io/)
+[![Google Gemini](https://img.shields.io/badge/Google_Gemini-3.5_Flash--Lite-8E75B2?logo=googlegemini&logoColor=white)](https://ai.google.dev/)
+[![React](https://img.shields.io/badge/React-19.3.1-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![Vite](https://img.shields.io/badge/Vite-8.3.4-646CFF?logo=vite&logoColor=white)](https://vitejs.dev/)
 
-> **Autonomous Level 2 Financial AI Agent** yang terintegrasi langsung dengan software keuangan pribadi **Firefly III**. Dilengkapi dengan pemrosesan kognitif mandiri (_Planning, Tool Execution, Self-Reflection_), Dynamic RAG Vector Store, Long-Term Memory SQLite, Audio-to-Text Input, serta **Live Streaming Response** kata demi kata dengan antarmuka web modern bergaya Dark Glassmorphism.
+> **Autonomous Level 2 Financial AI Agent** yang terintegrasi langsung dengan software keuangan pribadi **Firefly III** (23 tool aktif) dan **MCP Excel Server** (5 tool aktif, total **28 tool**). Dilengkapi dengan pemrosesan kognitif mandiri (_Planning, ReAct Tool Execution, Self-Reflection_), Long-Term Memory SQLite, Audio-to-Text Input, ekspor/impor `.xlsx` via MCP (`stdio`), serta **Live Streaming Response** kata demi kata dengan antarmuka web modern bergaya Dark Glassmorphism.
 
 ---
 
@@ -32,30 +33,22 @@
 
 ## 🏛️ Arsitektur Sistem
 
-```mermaid
-flowchart LR
-    subgraph Client["💻 Pengguna"]
-        WebUI["Web Interface (React 19 + Vite)\n• Multi-Session Conversation History\n• Live Typewriter Streaming (▊)\n• Audio-to-Text Speech Input\n• Dynamic User Profile"]
-    end
+![Diagram Arsitektur Firefly AI Agent](./Diagram%20Arsitektur%20Firefly%20AI%20Agent.png)
 
-    subgraph Backend["🤖 AI Agent (FastAPI / LangGraph)"]
-        Server["server.py (SSE Stream Endpoint)"]
-        Planner["LangGraph Cognitive Loop\n(Plan -> ReAct -> Self-Reflect)"]
-        RAG["ChromaDB Vector Store (RAG)"]
-        Memory["SQLite Long-Term Memory"]
-    end
+File sumber diagram Excalidraw tersedia di [`firefly-aiagent/architecture_diagram.excalidraw`](firefly-aiagent/architecture_diagram.excalidraw).
 
-    subgraph External["🌐 External Services"]
-        Firefly["Firefly III (Docker)\nhttp://localhost:8085"]
-        Gemini["Google Gemini LLM\n(gemini-3.5-flash)"]
-    end
+### Ringkasan Versi Komponen
 
-    WebUI <-->|SSE Stream & REST API| Server
-    Server <--> Planner
-    Planner <--> Memory
-    Planner <-->|HTTP Tools| Firefly
-    Planner <-->|API Calls| Gemini
-```
+| Komponen | Teknologi & Versi |
+| :-- | :-- |
+| **Frontend** | React `19.3.1` + Vite `8.3.4` |
+| **Backend API** | Python `3.12.1`, FastAPI `0.165.2`, Uvicorn `0.56.0` |
+| **Agent Harness / Orchestrator** | LangGraph `1.2.25`, LangChain `1.5.2` (`langchain-core 1.9.2`) |
+| **LLM** | Google Gemini `gemini-3.5-flash-lite` (`langchain-google-genai 4.5.4`) |
+| **Memori Agent** | SQLite `3.43.1` (`memory.db`) & LangGraph `MemorySaver` |
+| **MCP Excel Server** | `mcp 1.30.0` (`FastMCP` via `stdio`), `langchain-mcp-adapters 0.3.2`, `openpyxl 3.1.5` |
+| **Core Keuangan** | Firefly III `v6.7.9` (Docker `:8085 /api/v1/*`) |
+| **Database Firefly III** | MariaDB `12.3.3` (`mariadb:lts`) |
 
 ---
 
@@ -186,7 +179,7 @@ Kini tempatkan kedua API token yang telah diperoleh ke dalam konfigurasi AI Agen
    GEMINI_API_KEY=masukkan_api_key_google_gemini_disini
 
    # Model rekomendasi (cepat, cerdas, hemat kuota):
-   LLM_MODEL=gemini-2.5-flash
+   LLM_MODEL=gemini-3.5-flash-lite
    ```
 
 4. Simpan file `.env`.
@@ -195,7 +188,7 @@ Kini tempatkan kedua API token yang telah diperoleh ke dalam konfigurasi AI Agen
 
 ## 🚀 Langkah 5: Menjalankan Backend AI Agent (Python FastAPI)
 
-Backend bertugas menghubungkan LangGraph Cognitive Engine, database memory SQLite, ChromaDB RAG, Firefly III API, dan Google Gemini.
+Backend bertugas menghubungkan LangGraph Cognitive Engine, database memory SQLite, MCP Excel Server (`stdio`), Firefly III REST API, dan Google Gemini.
 
 ### 5.1 Buat Virtual Environment Python
 
@@ -311,22 +304,29 @@ Anda dapat mengetikkan instruksi finansial dalam Bahasa Indonesia natural, atau 
 - _"Ingat bahwa setiap pengeluaran di atas Rp 1.000.000 harus meminta konfirmasi saya terlebih dahulu"_
 - _(AI Agent akan menyimpan aturan ini ke database SQLite memory dan selalu mengingatnya pada sesi berikutnya)_.
 
+### 7. Ekspor & Impor Spreadsheet Excel (MCP Tools)
+
+- _"Ambil seluruh daftar rekening dan saldonya, lalu simpan ke `laporan_keuangan.xlsx` sheet Rekening"_
+- _"Tambahkan 2 baris transaksi terbaru ke sheet Rekening di file `laporan_keuangan.xlsx`"_
+- _"Tampilkan semua file Excel yang tersedia, lalu baca isi sheet Rekening dari `laporan_keuangan.xlsx`"_
+- _(File `.xlsx` disimpan di `firefly-aiagent/data/excel/` dan dapat diunduh melalui `/api/excel/download/<nama_file>`)_.
+
 ---
 
 ## 📊 Daftar Endpoint API & Menu Terkait di Firefly III
 
-Saat AI Agent mengeksekusi perintah Anda, perubahan data dapat Anda pantau langsung di web Firefly III (`http://localhost:8085`):
+Saat AI Agent mengeksekusi perintah Anda, perubahan data dapat dipantau langsung di web Firefly III (`http://localhost:8085`) atau folder `firefly-aiagent/data/excel/` (total **28 tool aktif**: 23 Firefly III + 5 MCP Excel):
 
-| Fitur / Aksi AI Agent       | Tools Internal Agent                   | Endpoint Firefly III           | Menu Cek di Firefly III (`:8085`)   |
-| :-------------------------- | :------------------------------------- | :----------------------------- | :---------------------------------- |
-| **Profil User Login**       | `get_user_info`                        | `GET /api/v1/about/user`       | **Profile -> Options**              |
-| **Rekening & Saldo**        | `get_accounts`                         | `GET /api/v1/accounts`         | Menu **Accounts -> Asset accounts** |
-| **Transaksi Pengeluaran**   | `create_transaction`                   | `POST /api/v1/transactions`    | Menu **Transactions -> Expenses**   |
-| **Transaksi Pemasukan**     | `create_deposit`                       | `POST /api/v1/transactions`    | Menu **Transactions -> Revenue**    |
-| **Transfer Antar Rekening** | `create_transfer`                      | `POST /api/v1/transactions`    | Menu **Transactions -> Transfers**  |
-| **Anggaran / Budget**       | `get_budgets`, `create_budget`         | `GET/POST /api/v1/budgets`     | Menu **Budgets**                    |
-| **Celengan / Tabungan**     | `get_piggy_banks`, `create_piggy_bank` | `GET/POST /api/v1/piggy-banks` | Menu **Piggy banks**                |
-| **Tagihan Rutin**           | `get_bills`                            | `GET /api/v1/bills`            | Menu **Bills**                      |
+| Fitur / Aksi AI Agent | Tool Agent | Endpoint / Protokol | Menu Cek |
+| :-- | :-- | :-- | :-- |
+| **Rekening & Saldo** | `list_accounts`, `create_account` | `GET/POST /api/v1/accounts` | **Accounts -> Asset accounts** |
+| **Transaksi (Baca / Cari / Detail)** | `list_transactions` (filter `account_id`, `category_id`, `tag`, `bill_id`), `get_transaction_details`, `search_transactions` | `GET /api/v1/transactions`, `/accounts/{id}/transactions`, `/categories/{id}/transactions`, `/tags/{tag}/transactions`, `/bills/{id}/transactions`, `/search/transactions` | **Transactions** |
+| **Transaksi (Catat / Ubah / Hapus)** | `create_transaction` (`withdrawal`/`deposit`/`transfer`), `update_transaction`, `delete_transaction` | `POST/PUT/DELETE /api/v1/transactions` | **Transactions -> Expenses / Revenue / Transfers** |
+| **Kategori & Tag** | `list_categories`, `create_category`, `list_tags`, `create_tag` | `GET/POST /api/v1/categories`, `/tags` | **Options -> Categories / Tags** |
+| **Anggaran / Budget** | `list_budgets`, `check_budget_spending_and_limit`, `create_budget`, `set_budget_limit` | `GET/POST /api/v1/budgets`, `GET/POST /api/v1/budgets/{id}/limits` | **Budgets** |
+| **Celengan / Tabungan** | `list_piggy_banks`, `create_piggy_bank`, `add_to_piggy_bank`, `withdraw_from_piggy_bank` | `GET/POST/PUT /api/v1/piggy-banks` | **Piggy banks** |
+| **Tagihan Rutin & Laporan** | `list_bills`, `create_bill`, `get_spending_report` | `GET/POST /api/v1/bills`, `GET /api/v1/summary/basic` | **Bills / Reports** |
+| **Excel (MCP Server)** | `list_excel_files`, `list_excel_sheets`, `create_excel_sheet`, `append_excel_rows`, `read_excel_sheet` | MCP `stdio` (`excel_server.py` + `openpyxl`) | `firefly-aiagent/data/excel/*.xlsx` |
 
 ---
 
